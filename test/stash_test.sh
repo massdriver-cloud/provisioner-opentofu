@@ -260,6 +260,17 @@ test_compliance_with_no_findings() {
     assert_eq '{"blocking":false,"failed":0,"passed":0,"skipped":0,"tool":"checkov","tool_version":"3.2.530"}' "$(write_value 0)"
 }
 
+test_init_removes_an_old_checkov_report() {
+    set -euo pipefail
+    # shellcheck source=stash.sh
+    source "$repo_dir/stash.sh"
+    mkdir -p "$(dirname "$STASH_CHECKOV_REPORT")"
+    cp "$fixtures/checkov.json" "$STASH_CHECKOV_REPORT"
+    stash_init
+    stash_compliance
+    assert_eq 0 "$(writes)"
+}
+
 test_finish_writes_compliance_from_report() {
     export MASSDRIVER_DEPLOYMENT_ACTION=plan
     cat > "$work/entrypoint-checkov.sh" <<EOF

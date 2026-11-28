@@ -46,6 +46,7 @@ stash_init() {
 
     STASH_ENABLED=true
     STASH_TOOL_VERSION=$(stash_tool_version)
+    rm -f "$STASH_CHECKOV_REPORT" 2>/dev/null || true
 }
 
 # Writes one entry. The value goes on stdin so it never shows in the process
@@ -157,7 +158,7 @@ stash_checkov() {
     STASH_CHECKOV_HALT="$1"
     [ "$STASH_ENABLED" = "true" ] || return 0
 
-    if mkdir -p "$(dirname "$STASH_CHECKOV_REPORT")" 2>/dev/null && rm -f "$STASH_CHECKOV_REPORT" 2>/dev/null; then
+    if mkdir -p "$(dirname "$STASH_CHECKOV_REPORT")" 2>/dev/null; then
         # shellcheck disable=SC2034 # entrypoint.sh passes these to checkov
         stash_checkov_args=(-o cli -o json --output-file-path "console,$STASH_CHECKOV_REPORT")
     fi
