@@ -158,12 +158,31 @@ stash_changes() {
     stash_write "$MASSDRIVER_DEPLOYMENT_ID.md/v1/changes/$MASSDRIVER_STEP_PATH" "$changes" json
 
     if [ "${MASSDRIVER_DEPLOYMENT_ACTION:-}" = "plan" ] && [ -n "${MASSDRIVER_INSTANCE_ID:-}" ]; then
-        local drift
-        drift=$(printf '%s' "$changes" | jq -c --arg checked_at "$(stash_now)" \
-            '(.add + .change + .destroy + .replace) as $changed
-            | {status: (if $changed == 0 then "none" else "detected" end), resources: $changed, checked_at: $checked_at}') || return 0
-        stash_write "$MASSDRIVER_INSTANCE_ID.md/v1/drift" "$drift" json
+        local changed
+        changed=$(printf '%s' "$changes" | jq '.add + .change + .destroy + .replace') || return 0
+        stash_drift "$changed"
     fi
+}
+
+# Writes md/v1/drift on the instance from the total of every step in this
+# deployment, so a later step with no changes does not hide an earlier step's
+# changes. The running total is kept in the deployment's stash.
+stash_drift() {
+    local changed="$1" previous total drift
+    local total_key="$MASSDRIVER_DEPLOYMENT_ID.drift/resources"
+
+    previous=$(stash_run mass alpha stash get "$total_key" 2>/dev/null) || previous=0
+    previous=$(printf '%s' "$previous" | tr -d '[:space:]')
+    case "$previous" in
+        '' | *[!0-9]* ) previous=0 ;;
+    esac
+    total=$(( 10#$previous + changed ))
+
+    stash_write "$total_key" "$total"
+
+    drift=$(jq -cn --argjson total "$total" --arg checked_at "$(stash_now)" \
+        '{status: (if $total == 0 then "none" else "detected" end), resources: $total, checked_at: $checked_at}') || return 0
+    stash_write "$MASSDRIVER_INSTANCE_ID.md/v1/drift" "$drift" json
 }
 
 # Adds a JSON report file to the Checkov run. The console output stays the same.

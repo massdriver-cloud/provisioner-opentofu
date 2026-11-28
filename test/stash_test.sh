@@ -20,9 +20,20 @@ if [ "$*" = "alpha stash set --help" ]; then
     fi
     exit 0
 fi
+# Values that were set are kept in a store, so a later `get` can read them.
+store="$FAKE_MASS_LOG/store"
+mkdir -p "$store"
+if [ "$1 $2 $3" = "alpha stash get" ]; then
+    [ "${FAKE_MASS_GET_EXIT:-0}" = "0" ] || exit "$FAKE_MASS_GET_EXIT"
+    [ -f "$store/${4//\//_}" ] || exit 1
+    cat "$store/${4//\//_}"
+    echo
+    exit 0
+fi
 n=$(find "$FAKE_MASS_LOG" -name '*.args' | wc -l | tr -d ' ')
 printf '%s\n' "$@" > "$FAKE_MASS_LOG/$n.args"
 cat > "$FAKE_MASS_LOG/$n.value"
+cp "$FAKE_MASS_LOG/$n.value" "$store/${4//\//_}"
 exit "${FAKE_MASS_SET_EXIT:-0}"
 EOF
 cat > "$work/bin/tofu" <<'EOF'
@@ -74,7 +85,7 @@ setup() {
     export MASSDRIVER_DEPLOYMENT_ACTION="provision"
     export TMPDIR="$work/tmp-$1"
     mkdir -p "$TMPDIR"
-    unset FAKE_MASS_NO_STASH FAKE_MASS_SET_EXIT
+    unset FAKE_MASS_NO_STASH FAKE_MASS_SET_EXIT FAKE_MASS_GET_EXIT
 }
 
 # A copy of the entrypoint's stash calls, ending with the given command.
@@ -173,29 +184,58 @@ test_changes_lists_at_most_50_resources() {
     assert_eq 50 "$(write_field 0 '.resources | length')"
 }
 
+
+
+# Runs stash_changes for one plan step of the same deployment.
+plan_step() {
+    MASSDRIVER_DEPLOYMENT_ACTION=plan MASSDRIVER_STEP_PATH="$1" FAKE_PLAN="$2" \
+        bash -c 'set -euo pipefail; source "$0"; stash_init; stash_changes tf.plan' "$repo_dir/stash.sh"
+}
+
+# The value of the last write to a key.
+last_value() {
+    local n
+    n=$(grep -lx "$1" "$FAKE_MASS_LOG"/*.args | sed 's|.*/||; s|\.args$||' | sort -n | tail -n 1)
+    cat "$FAKE_MASS_LOG/$n.value"
+}
+
 test_plan_with_changes_writes_drift_detected() {
-    set -euo pipefail
-    export MASSDRIVER_DEPLOYMENT_ACTION=plan
-    # shellcheck source=stash.sh
-    source "$repo_dir/stash.sh"
-    stash_init
-    stash_changes tf.plan
-    assert_eq 2 "$(writes)"
-    assert_eq "alpha stash set billing-dev-app.md/v1/drift - --format json" "$(write_args 1)"
-    assert_eq '{"resources":6,"status":"detected"}' "$(write_value 1)"
-    [[ "$(write_field 1 .checked_at)" =~ $timestamp_pattern ]] || fail "checked_at is not RFC 3339"
+    plan_step src "$fixtures/plan.json"
+    assert_eq 3 "$(writes)"
+    assert_eq "alpha stash set dep-123.drift/resources -" "$(write_args 1)"
+    assert_eq 6 "$(cat "$FAKE_MASS_LOG/1.value")"
+    assert_eq "alpha stash set billing-dev-app.md/v1/drift - --format json" "$(write_args 2)"
+    assert_eq '{"resources":6,"status":"detected"}' "$(write_value 2)"
+    [[ "$(write_field 2 .checked_at)" =~ $timestamp_pattern ]] || fail "checked_at is not RFC 3339"
 }
 
 test_plan_without_changes_writes_drift_none() {
-    set -euo pipefail
-    export MASSDRIVER_DEPLOYMENT_ACTION=plan
-    export FAKE_PLAN="$fixtures/plan-no-changes.json"
-    # shellcheck source=stash.sh
-    source "$repo_dir/stash.sh"
-    stash_init
-    stash_changes tf.plan
+    plan_step src "$fixtures/plan-no-changes.json"
     assert_eq '{"add":0,"change":0,"destroy":0,"no_op":1,"replace":0,"resources":[],"tool":"opentofu","tool_version":"1.10.1"}' "$(write_value 0)"
-    assert_eq '{"resources":0,"status":"none"}' "$(write_value 1)"
+    assert_eq '{"resources":0,"status":"none"}' "$(write_value 2)"
+}
+
+test_drift_from_two_steps_with_changes_then_none_is_detected_with_the_sum() {
+    plan_step network "$fixtures/plan.json"
+    plan_step database "$fixtures/plan.json"
+    plan_step app "$fixtures/plan-no-changes.json"
+    assert_eq 12 "$(last_value dep-123.drift/resources)"
+    assert_eq '{"resources":12,"status":"detected"}' "$(last_value billing-dev-app.md/v1/drift | jq -S -c 'del(.checked_at)')"
+}
+
+test_drift_from_two_steps_without_changes_is_none() {
+    plan_step network "$fixtures/plan-no-changes.json"
+    plan_step app "$fixtures/plan-no-changes.json"
+    assert_eq 0 "$(last_value dep-123.drift/resources)"
+    assert_eq '{"resources":0,"status":"none"}' "$(last_value billing-dev-app.md/v1/drift | jq -S -c 'del(.checked_at)')"
+}
+
+test_drift_uses_this_step_when_the_total_cannot_be_read() {
+    plan_step network "$fixtures/plan.json"
+    export FAKE_MASS_GET_EXIT=1
+    plan_step app "$fixtures/plan-no-changes.json"
+    assert_eq 0 "$(last_value dep-123.drift/resources)"
+    assert_eq '{"resources":0,"status":"none"}' "$(last_value billing-dev-app.md/v1/drift | jq -S -c 'del(.checked_at)')"
 }
 
 test_unreadable_plan_writes_nothing() {
