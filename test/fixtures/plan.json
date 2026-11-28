@@ -1,0 +1,14 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.10.1",
+  "resource_changes": [
+    { "address": "aws_s3_bucket.logs", "change": { "actions": ["create"] } },
+    { "address": "aws_s3_bucket.data", "change": { "actions": ["create"] } },
+    { "address": "aws_iam_role.app", "change": { "actions": ["update"] } },
+    { "address": "aws_sqs_queue.old", "change": { "actions": ["delete"] } },
+    { "address": "aws_db_instance.main", "change": { "actions": ["delete", "create"] } },
+    { "address": "aws_lb.web", "change": { "actions": ["create", "delete"] } },
+    { "address": "aws_vpc.main", "change": { "actions": ["no-op"] } },
+    { "address": "data.aws_caller_identity.current", "change": { "actions": ["read"] } }
+  ]
+}

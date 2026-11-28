@@ -18,6 +18,12 @@ config_path="$entrypoint_dir/config.json"
 envs_path="$entrypoint_dir/envs.json"
 secrets_path="$entrypoint_dir/secrets.json"
 
+# shellcheck source=stash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/stash.sh"
+stash_init
+trap 'stash_finish $?' EXIT
+stash_step_start
+
 # Utility function for extracting JSON booleans with default values (since jq "//" doesn't work for properly for booleans)
 jq_bool_default() {
   local query="${1:-}"
@@ -72,6 +78,7 @@ evaluate_checkov() {
         if [ "$checkov_halt_on_failure" = "false" ]; then
             checkov_flags+=(--soft-fail)
         fi
+        checkov_flags+=("${stash_checkov_args[@]}")
 
         # Setting log level error to avoid Checkov's unavoidable WARNING about not downloading external modules
         LOG_LEVEL=error checkov --repo-root-for-plan-enrichment . --deep-analysis "${checkov_flags[@]}" --framework terraform_plan -f tfplan.json
@@ -87,6 +94,7 @@ name_prefix=$(jq -r '.md_metadata.name_prefix' "$params_path")
 checkov_enabled=$(jq_bool_default '.checkov.enable' true "$config_path")
 checkov_quiet=$(jq_bool_default '.checkov.quiet' true "$config_path")
 checkov_halt_on_failure=$(jq_bool_default '.checkov.halt_on_failure' false "$config_path")
+stash_checkov "$checkov_halt_on_failure"
 
 # Configure TF_LOG for verbose OpenTofu logging (valid values: TRACE, DEBUG, INFO, WARN, ERROR, JSON, OFF)
 tf_log=$(jq -r '.log_level // empty' "$config_path")
@@ -149,6 +157,7 @@ setup_ssh
 
 tofu init -input=false
 tofu plan "${tf_flags[@]}" -out tf.plan
+stash_changes tf.plan
 
 # Run validations if the command is not 'destroy'
 if [ "$MASSDRIVER_DEPLOYMENT_ACTION" != "decommission" ]; then
