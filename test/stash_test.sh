@@ -186,10 +186,14 @@ test_changes_lists_at_most_50_resources() {
 
 
 
-# Runs stash_changes for one plan step of the same deployment.
+# Runs stash_changes for one plan step of the same deployment. Fails the test
+# when the step exits non-zero or prints to stderr.
 plan_step() {
     MASSDRIVER_DEPLOYMENT_ACTION=plan MASSDRIVER_STEP_PATH="$1" FAKE_PLAN="$2" \
-        bash -c 'set -euo pipefail; source "$0"; stash_init; stash_changes tf.plan' "$repo_dir/stash.sh"
+        bash -c 'set -euo pipefail; source "$0"; stash_init; stash_changes tf.plan' "$repo_dir/stash.sh" \
+        2> "$work/plan-step-stderr"
+    assert_eq 0 "$?"
+    assert_eq "" "$(cat "$work/plan-step-stderr")"
 }
 
 # The value of the last write to a key.
