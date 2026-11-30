@@ -25,6 +25,9 @@ ARG USER
 ARG UID
 
 ENV DEBIAN_FRONTEND=noninteractive
+# Params can hold any Unicode (em dashes, checkmarks, accented names); keep every
+# tool in the image on UTF-8 rather than the POSIX locale debian-slim ships with.
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates jq git openssh-client && \
     rm -rf /var/lib/apt/lists/*
