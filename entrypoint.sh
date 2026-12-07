@@ -60,10 +60,27 @@ EOF
     echo -e "${GREEN}SSH configured successfully.${NC}"
 }
 
+# Utility function for creating an attestation. An attestation that can't be
+# created never fails the deployment.
+attest() {
+    if ! xo attestation "$@"; then
+        echo -e "${YELLOW}Warning: could not create the $1 attestation. Continuing.${NC}"
+    fi
+}
+
 # Utility function for evaluating Checkov policies
 evaluate_checkov() {
     if [ "$checkov_enabled" = "true" ]; then
         echo -e "\nEvaluating Checkov policies..."
+
+        # The compliance attestation reads a full JSON report, which --quiet would
+        # cut down to failed checks, so it gets a run of its own.
+        if LOG_LEVEL=error checkov --repo-root-for-plan-enrichment . --deep-analysis --soft-fail --framework terraform_plan -f tfplan.json -o json > checkov.json; then
+            attest compliance --format checkov --input checkov.json
+        else
+            echo -e "${YELLOW}Warning: could not run Checkov for the compliance attestation. Continuing.${NC}"
+        fi
+
         checkov_flags=()
 
         if [ "$checkov_quiet" = "true" ]; then
@@ -164,6 +181,12 @@ fi
 
 echo "Applying Terraform plan..."
 tofu apply "${tf_flags[@]}" tf.plan
+
+if tofu show -json -show-sensitive > state.json; then
+    attest inventory --tool opentofu --tool-version "$(tofu version -json | jq -r '.terraform_version')" --input state.json
+else
+    echo -e "${YELLOW}Warning: could not read state for the inventory attestation. Continuing.${NC}"
+fi
 
 # Publish or delete resources based on deployment action
 case "$MASSDRIVER_DEPLOYMENT_ACTION" in
